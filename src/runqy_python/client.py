@@ -23,6 +23,64 @@ class TaskNotFoundError(RunqyError):
 
 
 @dataclass
+class QueuePosition:
+    """Where a pending task stands in the queue.
+
+    Only ``position`` and ``queue_pending`` are exact. Workers share their slots
+    between several sub-queues according to their priorities, so the other fields
+    are estimates computed by the server; they are None when it cannot estimate
+    (see ``reason``).
+
+    Attributes:
+        position: Exact position in the task's sub-queue (1 = next one)
+        queue_pending: Number of pending tasks in the sub-queue
+        estimated_tasks_ahead: Estimated tasks picked before this one, counting
+            the other queues served by the same workers (e.g. higher priorities)
+        estimated_wait_seconds: Estimated time before a worker picks the task
+        estimated_run_seconds: Mean run time of the sub-queue's recent tasks
+        estimated_total_seconds: Estimated time before the result is ready
+            (wait + run)
+        estimated_start_at: Estimated start time (RFC 3339, UTC)
+        estimated_completion_at: Estimated completion time (RFC 3339, UTC)
+        workers: Live workers serving the sub-queue
+        slots: Total concurrency of those workers
+        reason: Why there is no estimate: "queue_paused", "no_workers" or
+            "no_duration_data"
+    """
+    position: int
+    queue_pending: int
+    estimated_tasks_ahead: Optional[int] = None
+    estimated_wait_seconds: Optional[float] = None
+    estimated_run_seconds: Optional[float] = None
+    estimated_total_seconds: Optional[float] = None
+    estimated_start_at: Optional[str] = None
+    estimated_completion_at: Optional[str] = None
+    workers: int = 0
+    slots: int = 0
+    reason: Optional[str] = None
+
+
+def _parse_queue_position(response: Dict[str, Any]) -> Optional[QueuePosition]:
+    """Build a QueuePosition from a server response (None when absent)."""
+    raw = response.get("queue_position")
+    if not isinstance(raw, dict) or "position" not in raw:
+        return None
+    return QueuePosition(
+        position=raw["position"],
+        queue_pending=raw.get("queue_pending", 0),
+        estimated_tasks_ahead=raw.get("estimated_tasks_ahead"),
+        estimated_wait_seconds=raw.get("estimated_wait_seconds"),
+        estimated_run_seconds=raw.get("estimated_run_seconds"),
+        estimated_total_seconds=raw.get("estimated_total_seconds"),
+        estimated_start_at=raw.get("estimated_start_at"),
+        estimated_completion_at=raw.get("estimated_completion_at"),
+        workers=raw.get("workers", 0),
+        slots=raw.get("slots", 0),
+        reason=raw.get("reason") or None,
+    )
+
+
+@dataclass
 class TaskInfo:
     """Task information returned from server.
 
@@ -33,6 +91,8 @@ class TaskInfo:
         result: Task result data (if completed)
         error: Error message (if failed)
         payload: Original task payload
+        queue_position: Position and estimated wait while the task is pending
+            (None otherwise, or with a server that does not report it)
     """
     task_id: str
     queue: str
@@ -40,6 +100,7 @@ class TaskInfo:
     result: Optional[Any] = None
     error: Optional[str] = None
     payload: Optional[Dict[str, Any]] = None
+    queue_position: Optional[QueuePosition] = None
 
 
 @dataclass
@@ -173,6 +234,7 @@ class RunqyClient:
             queue=info.get("queue", queue),
             state=info.get("state", "pending"),
             payload=payload,
+            queue_position=_parse_queue_position(response),
         )
 
     def enqueue_batch(
@@ -244,6 +306,9 @@ class RunqyClient:
             result = client.get_task(task.task_id)
             if result.state == "completed":
                 print(f"Result: {result.result}")
+            elif result.queue_position:
+                pos = result.queue_position
+                print(f"Position {pos.position}, ~{pos.estimated_wait_seconds}s to wait")
         """
         response = self._request("GET", f"/queue/{task_id}")
 
@@ -272,6 +337,7 @@ class RunqyClient:
             result=result,
             error=info.get("LastErr", info.get("last_err")),
             payload=payload,
+            queue_position=_parse_queue_position(response),
         )
 
 

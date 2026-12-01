@@ -177,6 +177,64 @@ class TestRunqyClientGetTask(unittest.TestCase):
         self.assertEqual(result.state, "completed")
         self.assertEqual(result.result, {"output": "done"})
         self.assertEqual(result.payload, {"input": "test"})
+        self.assertIsNone(result.queue_position)
+
+    @mock.patch("runqy_python.client.urllib.request.urlopen")
+    def test_get_task_pending_has_queue_position(self, mock_urlopen):
+        response_data = json.dumps({
+            "Info": {"id": "task-7", "queue": "inference.low", "state": "pending"},
+            "queue_position": {
+                "position": 3,
+                "queue_pending": 5,
+                "estimated_tasks_ahead": 12,
+                "estimated_wait_seconds": 40.5,
+                "estimated_run_seconds": 4.0,
+                "estimated_total_seconds": 44.5,
+                "estimated_start_at": "2026-01-01T00:00:40Z",
+                "estimated_completion_at": "2026-01-01T00:00:44Z",
+                "workers": 2,
+                "slots": 4,
+            },
+        }).encode("utf-8")
+
+        mock_response = mock.MagicMock()
+        mock_response.read.return_value = response_data
+        mock_response.__enter__ = mock.MagicMock(return_value=mock_response)
+        mock_response.__exit__ = mock.MagicMock(return_value=False)
+        mock_urlopen.return_value = mock_response
+
+        pos = self.client.get_task("task-7").queue_position
+
+        self.assertEqual(pos.position, 3)
+        self.assertEqual(pos.queue_pending, 5)
+        self.assertEqual(pos.estimated_tasks_ahead, 12)
+        self.assertEqual(pos.estimated_wait_seconds, 40.5)
+        self.assertEqual(pos.estimated_total_seconds, 44.5)
+        self.assertEqual(pos.slots, 4)
+        self.assertIsNone(pos.reason)
+
+    @mock.patch("runqy_python.client.urllib.request.urlopen")
+    def test_get_task_position_without_estimate(self, mock_urlopen):
+        response_data = json.dumps({
+            "Info": {"id": "task-8", "queue": "inference.low", "state": "pending"},
+            "queue_position": {
+                "position": 1, "queue_pending": 1,
+                "estimated_tasks_ahead": None, "estimated_wait_seconds": None,
+                "workers": 0, "slots": 0, "reason": "no_workers",
+            },
+        }).encode("utf-8")
+
+        mock_response = mock.MagicMock()
+        mock_response.read.return_value = response_data
+        mock_response.__enter__ = mock.MagicMock(return_value=mock_response)
+        mock_response.__exit__ = mock.MagicMock(return_value=False)
+        mock_urlopen.return_value = mock_response
+
+        pos = self.client.get_task("task-8").queue_position
+
+        self.assertEqual(pos.position, 1)
+        self.assertIsNone(pos.estimated_wait_seconds)
+        self.assertEqual(pos.reason, "no_workers")
 
     @mock.patch("runqy_python.client.urllib.request.urlopen")
     def test_get_task_not_found(self, mock_urlopen):

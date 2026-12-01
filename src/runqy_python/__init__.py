@@ -8,6 +8,7 @@ from .runner import run, run_once
 from .client import (
     RunqyClient,
     TaskInfo,
+    QueuePosition,
     BatchResult,
     RunqyError,
     AuthenticationError,
@@ -27,6 +28,7 @@ __all__ = [
     # Client
     "RunqyClient",
     "TaskInfo",
+    "QueuePosition",
     "BatchResult",
     "RunqyError",
     "AuthenticationError",

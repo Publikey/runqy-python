@@ -149,7 +149,29 @@ task = enqueue(
 
 **client.get_task(task_id)**
 - `task_id`: Task ID from enqueue
-- Returns: `TaskInfo` with `task_id`, `queue`, `state`, `result`, `error`
+- Returns: `TaskInfo` with `task_id`, `queue`, `state`, `result`, `error`, `queue_position`
+
+**Queue position and estimated wait**
+
+While a task is pending, `queue_position` (a `QueuePosition`) tells where it stands. `enqueue()` returns it too.
+
+```python
+info = client.get_task(task.task_id)
+pos = info.queue_position
+if pos:  # None once the task has started
+    print(f"{pos.position} of {pos.queue_pending} in its sub-queue")
+    if pos.estimated_wait_seconds is not None:
+        print(f"~{pos.estimated_tasks_ahead} tasks before it, starts in ~{pos.estimated_wait_seconds:.0f}s, "
+              f"result in ~{pos.estimated_total_seconds:.0f}s")
+    else:
+        print(f"no estimate: {pos.reason}")
+```
+
+- `position`, `queue_pending`: exact, within the task's sub-queue.
+- `estimated_tasks_ahead`, `estimated_wait_seconds`, `estimated_run_seconds`, `estimated_total_seconds`, `estimated_start_at`, `estimated_completion_at`: estimates. Workers share their slots between sub-queues by priority, so tasks from higher-priority queues may run first; the server simulates that from the current queues, workers and recent run times.
+- `reason`: set when there is no estimate (`queue_paused`, `no_workers`, `no_duration_data`).
+
+Requires a runqy server and workers that report it; with older ones `queue_position` is `None` or has no estimate.
 
 ### Exceptions
 
