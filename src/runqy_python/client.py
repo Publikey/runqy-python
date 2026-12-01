@@ -81,6 +81,54 @@ def _parse_queue_position(response: Dict[str, Any]) -> Optional[QueuePosition]:
 
 
 @dataclass
+class TaskTimings:
+    """When a task went through each step and how long it spent there.
+
+    Timestamps are RFC 3339 strings (UTC), durations are seconds. A value the
+    server or the worker did not record is None. While the task is not
+    finished, the duration of its current step and ``total_seconds`` are
+    measured up to the time of the request.
+
+    Attributes:
+        enqueued_at: When the server accepted the task
+        first_started_at: When a worker first picked the task
+        started_at: Start of the latest attempt (same as first_started_at
+            unless the task was retried)
+        finished_at: When the task completed or failed for good
+        pending_seconds: Time spent waiting for a worker, all attempts together
+        run_seconds: Time spent running, all attempts together
+        last_run_seconds: Run time of the latest finished attempt
+        total_seconds: From enqueued_at to finished_at (or to now); with
+            retries it also includes the delays between attempts
+    """
+    enqueued_at: Optional[str] = None
+    first_started_at: Optional[str] = None
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    pending_seconds: Optional[float] = None
+    run_seconds: Optional[float] = None
+    last_run_seconds: Optional[float] = None
+    total_seconds: Optional[float] = None
+
+
+def _parse_timings(response: Dict[str, Any]) -> Optional[TaskTimings]:
+    """Build a TaskTimings from a server response (None when absent)."""
+    raw = response.get("timings")
+    if not isinstance(raw, dict):
+        return None
+    return TaskTimings(
+        enqueued_at=raw.get("enqueued_at"),
+        first_started_at=raw.get("first_started_at"),
+        started_at=raw.get("started_at"),
+        finished_at=raw.get("finished_at"),
+        pending_seconds=raw.get("pending_seconds"),
+        run_seconds=raw.get("run_seconds"),
+        last_run_seconds=raw.get("last_run_seconds"),
+        total_seconds=raw.get("total_seconds"),
+    )
+
+
+@dataclass
 class TaskInfo:
     """Task information returned from server.
 
@@ -93,6 +141,8 @@ class TaskInfo:
         payload: Original task payload
         queue_position: Position and estimated wait while the task is pending
             (None otherwise, or with a server that does not report it)
+        timings: Enqueue/start/finish times and pending/run/total durations
+            (get_task() only; None with a server that does not report them)
     """
     task_id: str
     queue: str
@@ -101,6 +151,7 @@ class TaskInfo:
     error: Optional[str] = None
     payload: Optional[Dict[str, Any]] = None
     queue_position: Optional[QueuePosition] = None
+    timings: Optional[TaskTimings] = None
 
 
 @dataclass
@@ -338,6 +389,7 @@ class RunqyClient:
             error=info.get("LastErr", info.get("last_err")),
             payload=payload,
             queue_position=_parse_queue_position(response),
+            timings=_parse_timings(response),
         )
 
 

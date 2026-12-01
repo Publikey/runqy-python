@@ -178,6 +178,7 @@ class TestRunqyClientGetTask(unittest.TestCase):
         self.assertEqual(result.result, {"output": "done"})
         self.assertEqual(result.payload, {"input": "test"})
         self.assertIsNone(result.queue_position)
+        self.assertIsNone(result.timings)
 
     @mock.patch("runqy_python.client.urllib.request.urlopen")
     def test_get_task_pending_has_queue_position(self, mock_urlopen):
@@ -235,6 +236,36 @@ class TestRunqyClientGetTask(unittest.TestCase):
         self.assertEqual(pos.position, 1)
         self.assertIsNone(pos.estimated_wait_seconds)
         self.assertEqual(pos.reason, "no_workers")
+
+    @mock.patch("runqy_python.client.urllib.request.urlopen")
+    def test_get_task_timings(self, mock_urlopen):
+        response_data = json.dumps({
+            "Info": {"id": "task-9", "queue": "inference.default", "state": "completed"},
+            "timings": {
+                "enqueued_at": "2026-01-01T00:00:00Z",
+                "first_started_at": "2026-01-01T00:00:12Z",
+                "started_at": "2026-01-01T00:00:12Z",
+                "finished_at": "2026-01-01T00:00:16.5Z",
+                "pending_seconds": 12.0,
+                "run_seconds": 4.5,
+                "last_run_seconds": 4.5,
+                "total_seconds": 16.5,
+            },
+        }).encode("utf-8")
+
+        mock_response = mock.MagicMock()
+        mock_response.read.return_value = response_data
+        mock_response.__enter__ = mock.MagicMock(return_value=mock_response)
+        mock_response.__exit__ = mock.MagicMock(return_value=False)
+        mock_urlopen.return_value = mock_response
+
+        t = self.client.get_task("task-9").timings
+
+        self.assertEqual(t.enqueued_at, "2026-01-01T00:00:00Z")
+        self.assertEqual(t.finished_at, "2026-01-01T00:00:16.5Z")
+        self.assertEqual(t.pending_seconds, 12.0)
+        self.assertEqual(t.run_seconds, 4.5)
+        self.assertEqual(t.total_seconds, 16.5)
 
     @mock.patch("runqy_python.client.urllib.request.urlopen")
     def test_get_task_not_found(self, mock_urlopen):

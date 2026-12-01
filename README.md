@@ -149,7 +149,7 @@ task = enqueue(
 
 **client.get_task(task_id)**
 - `task_id`: Task ID from enqueue
-- Returns: `TaskInfo` with `task_id`, `queue`, `state`, `result`, `error`, `queue_position`
+- Returns: `TaskInfo` with `task_id`, `queue`, `state`, `result`, `error`, `queue_position`, `timings`
 
 **Queue position and estimated wait**
 
@@ -170,6 +170,21 @@ if pos:  # None once the task has started
 - `position`, `queue_pending`: exact, within the task's sub-queue.
 - `estimated_tasks_ahead`, `estimated_wait_seconds`, `estimated_run_seconds`, `estimated_total_seconds`, `estimated_start_at`, `estimated_completion_at`: estimates. Workers share their slots between sub-queues by priority, so tasks from higher-priority queues may run first; the server simulates that from the current queues, workers and recent run times.
 - `reason`: set when there is no estimate (`queue_paused`, `no_workers`, `no_duration_data`).
+
+**Task timings**
+
+`get_task()` also returns `timings` (a `TaskTimings`): when the task entered, started and finished, and how long it waited and ran.
+
+```python
+t = client.get_task(task.task_id).timings
+if t:
+    print(t.enqueued_at, t.started_at, t.finished_at)        # RFC 3339, UTC
+    print(t.pending_seconds, t.run_seconds, t.total_seconds)  # seconds
+```
+
+- `pending_seconds` and `run_seconds` add up all attempts; `last_run_seconds` is the latest one alone; `first_started_at` differs from `started_at` only after a retry.
+- `total_seconds` goes from `enqueued_at` to `finished_at`. While the task is not finished, it and the current step's duration are measured up to the request.
+- A value that was not recorded is `None`.
 
 Requires a runqy server and workers that report it; with older ones `queue_position` is `None` or has no estimate.
 
