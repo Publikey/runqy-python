@@ -3,8 +3,8 @@
 import json
 import urllib.request
 import urllib.error
-from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
 
 
 class RunqyError(Exception):
@@ -37,6 +37,10 @@ class QueuePosition:
         estimated_tasks_ahead: Estimated tasks picked before this one, counting
             the other queues served by the same workers (e.g. higher priorities)
         estimated_wait_seconds: Estimated time before a worker picks the task
+        estimated_wait_low_seconds: Optimistic bound (median run times, no
+            new task arriving in the other queues)
+        estimated_wait_high_seconds: Pessimistic bound (90th percentile run
+            times)
         estimated_run_seconds: Mean run time of the sub-queue's recent tasks
         estimated_total_seconds: Estimated time before the result is ready
             (wait + run)
@@ -44,8 +48,11 @@ class QueuePosition:
         estimated_completion_at: Estimated completion time (RFC 3339, UTC)
         workers: Live workers serving the sub-queue
         slots: Total concurrency of those workers
-        reason: Why there is no estimate: "queue_paused", "no_workers" or
-            "no_duration_data"
+        assumption: "scale_up" when no worker serves the queue yet and the
+            estimate counts on the machine the autoscaler is bringing up
+        reason: Why there is no estimate: "queue_paused", "no_workers",
+            "no_duration_data" or "starved" (higher-priority queues take all
+            the capacity)
     """
     position: int
     queue_pending: int
@@ -58,6 +65,9 @@ class QueuePosition:
     workers: int = 0
     slots: int = 0
     reason: Optional[str] = None
+    estimated_wait_low_seconds: Optional[float] = None
+    estimated_wait_high_seconds: Optional[float] = None
+    assumption: Optional[str] = None
 
 
 def _parse_queue_position(response: Dict[str, Any]) -> Optional[QueuePosition]:
@@ -77,7 +87,30 @@ def _parse_queue_position(response: Dict[str, Any]) -> Optional[QueuePosition]:
         workers=raw.get("workers", 0),
         slots=raw.get("slots", 0),
         reason=raw.get("reason") or None,
+        estimated_wait_low_seconds=raw.get("estimated_wait_low_seconds"),
+        estimated_wait_high_seconds=raw.get("estimated_wait_high_seconds"),
+        assumption=raw.get("assumption") or None,
     )
+
+
+@dataclass
+class TaskAttempt:
+    """One run of a task by a worker.
+
+    Attributes:
+        outcome: "completed", "retry" (failed, retried later), "failed"
+            (failed for good), "pending_timeout" (archived without running)
+            or "lease_expired" (its worker was lost)
+        run_seconds: Run time of the attempt
+        started_at: When the worker picked the task (RFC 3339, UTC)
+        worker: Worker that ran it
+        error: Error message, None on success
+    """
+    outcome: str
+    run_seconds: float = 0.0
+    started_at: Optional[str] = None
+    worker: Optional[str] = None
+    error: Optional[str] = None
 
 
 @dataclass
@@ -100,6 +133,11 @@ class TaskTimings:
         last_run_seconds: Run time of the latest finished attempt
         total_seconds: From enqueued_at to finished_at (or to now); with
             retries it also includes the delays between attempts
+        estimated_wait_seconds: Wait the server estimated when the task was
+            enqueued, to compare with pending_seconds
+        worker: Worker that ran the latest attempt (or is running it)
+        attempts: Attempts that ended, oldest first (the first 20)
+        attempts_count: Number of attempts, including those not kept
     """
     enqueued_at: Optional[str] = None
     first_started_at: Optional[str] = None
@@ -109,6 +147,10 @@ class TaskTimings:
     run_seconds: Optional[float] = None
     last_run_seconds: Optional[float] = None
     total_seconds: Optional[float] = None
+    estimated_wait_seconds: Optional[float] = None
+    worker: Optional[str] = None
+    attempts: List[TaskAttempt] = field(default_factory=list)
+    attempts_count: int = 0
 
 
 def _parse_timings(response: Dict[str, Any]) -> Optional[TaskTimings]:
@@ -125,6 +167,20 @@ def _parse_timings(response: Dict[str, Any]) -> Optional[TaskTimings]:
         run_seconds=raw.get("run_seconds"),
         last_run_seconds=raw.get("last_run_seconds"),
         total_seconds=raw.get("total_seconds"),
+        estimated_wait_seconds=raw.get("estimated_wait_seconds"),
+        worker=raw.get("worker") or None,
+        attempts=[
+            TaskAttempt(
+                outcome=a.get("outcome", ""),
+                run_seconds=a.get("run_seconds", 0.0),
+                started_at=a.get("started_at"),
+                worker=a.get("worker") or None,
+                error=a.get("error") or None,
+            )
+            for a in raw.get("attempts") or []
+            if isinstance(a, dict)
+        ],
+        attempts_count=raw.get("attempts_count", 0),
     )
 
 
@@ -163,11 +219,14 @@ class BatchResult:
         failed: Number of failed tasks
         task_ids: List of task IDs for successful tasks
         errors: List of error messages for failed tasks
+        queue_position: Position and estimated wait of the last task of the
+            batch: by then every task of the batch has been picked
     """
     enqueued: int
     failed: int
     task_ids: list
     errors: list
+    queue_position: Optional["QueuePosition"] = None
 
 
 class RunqyClient:
@@ -338,6 +397,7 @@ class RunqyClient:
             failed=response.get("failed", 0),
             task_ids=response.get("task_ids", []),
             errors=response.get("errors", []),
+            queue_position=_parse_queue_position(response),
         )
 
     def get_task(self, task_id: str) -> TaskInfo:

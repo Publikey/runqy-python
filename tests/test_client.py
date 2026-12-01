@@ -189,6 +189,9 @@ class TestRunqyClientGetTask(unittest.TestCase):
                 "queue_pending": 5,
                 "estimated_tasks_ahead": 12,
                 "estimated_wait_seconds": 40.5,
+                "estimated_wait_low_seconds": 30.0,
+                "estimated_wait_high_seconds": 75.0,
+                "assumption": "scale_up",
                 "estimated_run_seconds": 4.0,
                 "estimated_total_seconds": 44.5,
                 "estimated_start_at": "2026-01-01T00:00:40Z",
@@ -212,6 +215,9 @@ class TestRunqyClientGetTask(unittest.TestCase):
         self.assertEqual(pos.estimated_wait_seconds, 40.5)
         self.assertEqual(pos.estimated_total_seconds, 44.5)
         self.assertEqual(pos.slots, 4)
+        self.assertEqual(pos.estimated_wait_low_seconds, 30.0)
+        self.assertEqual(pos.estimated_wait_high_seconds, 75.0)
+        self.assertEqual(pos.assumption, "scale_up")
         self.assertIsNone(pos.reason)
 
     @mock.patch("runqy_python.client.urllib.request.urlopen")
@@ -250,6 +256,14 @@ class TestRunqyClientGetTask(unittest.TestCase):
                 "run_seconds": 4.5,
                 "last_run_seconds": 4.5,
                 "total_seconds": 16.5,
+                "estimated_wait_seconds": 10.0,
+                "worker": "gpu-1:77",
+                "attempts_count": 2,
+                "attempts": [
+                    {"outcome": "retry", "run_seconds": 2.0, "worker": "gpu-2:5", "error": "boom",
+                     "started_at": "2026-01-01T00:00:05Z"},
+                    {"outcome": "completed", "run_seconds": 4.5, "worker": "gpu-1:77"},
+                ],
             },
         }).encode("utf-8")
 
@@ -266,6 +280,12 @@ class TestRunqyClientGetTask(unittest.TestCase):
         self.assertEqual(t.pending_seconds, 12.0)
         self.assertEqual(t.run_seconds, 4.5)
         self.assertEqual(t.total_seconds, 16.5)
+        self.assertEqual(t.estimated_wait_seconds, 10.0)
+        self.assertEqual(t.worker, "gpu-1:77")
+        self.assertEqual(t.attempts_count, 2)
+        self.assertEqual([a.outcome for a in t.attempts], ["retry", "completed"])
+        self.assertEqual(t.attempts[0].error, "boom")
+        self.assertIsNone(t.attempts[1].error)
 
     @mock.patch("runqy_python.client.urllib.request.urlopen")
     def test_get_task_not_found(self, mock_urlopen):
