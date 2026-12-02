@@ -12,9 +12,11 @@ from .client import (
     TaskTimings,
     TaskAttempt,
     BatchResult,
+    CancelResult,
     RunqyError,
     AuthenticationError,
     TaskNotFoundError,
+    TaskNotCancellableError,
     enqueue,
     enqueue_batch,
 )
@@ -37,6 +39,8 @@ __all__ = [
     "RunqyError",
     "AuthenticationError",
     "TaskNotFoundError",
+    "TaskNotCancellableError",
+    "CancelResult",
     "enqueue",
     "enqueue_batch",
 ]

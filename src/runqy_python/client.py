@@ -22,6 +22,15 @@ class TaskNotFoundError(RunqyError):
     pass
 
 
+class TaskNotCancellableError(RunqyError):
+    """Raised by cancel() when the task cannot be cancelled anymore.
+
+    A worker is running it (workers do not interrupt tasks), or it is already
+    completed or failed.
+    """
+    pass
+
+
 @dataclass
 class QueuePosition:
     """Where a pending task stands in the queue.
@@ -138,6 +147,9 @@ class TaskTimings:
         worker: Worker that ran the latest attempt (or is running it)
         attempts: Attempts that ended, oldest first (the first 20)
         attempts_count: Number of attempts, including those not kept
+        cancelled_by: "client" or "admin" when the task was cancelled before
+            it ran (its state is then "archived"), None otherwise
+        cancelled_at: When it was cancelled
     """
     enqueued_at: Optional[str] = None
     first_started_at: Optional[str] = None
@@ -151,6 +163,8 @@ class TaskTimings:
     worker: Optional[str] = None
     attempts: List[TaskAttempt] = field(default_factory=list)
     attempts_count: int = 0
+    cancelled_by: Optional[str] = None
+    cancelled_at: Optional[str] = None
 
 
 def _parse_timings(response: Dict[str, Any]) -> Optional[TaskTimings]:
@@ -181,6 +195,8 @@ def _parse_timings(response: Dict[str, Any]) -> Optional[TaskTimings]:
             if isinstance(a, dict)
         ],
         attempts_count=raw.get("attempts_count", 0),
+        cancelled_by=raw.get("cancelled_by") or None,
+        cancelled_at=raw.get("cancelled_at"),
     )
 
 
@@ -208,6 +224,24 @@ class TaskInfo:
     payload: Optional[Dict[str, Any]] = None
     queue_position: Optional[QueuePosition] = None
     timings: Optional[TaskTimings] = None
+
+
+@dataclass
+class CancelResult:
+    """Result of cancel().
+
+    Attributes:
+        task_id: The cancelled task
+        queue: Queue it was in
+        state: Its state after the call: "archived"
+        cancelled_by: Who cancelled it: "client" or "admin"
+        already_cancelled: True when it had been cancelled before this call
+    """
+    task_id: str
+    queue: str = ""
+    state: str = "archived"
+    cancelled_by: Optional[str] = None
+    already_cancelled: bool = False
 
 
 @dataclass
@@ -301,6 +335,15 @@ class RunqyClient:
                 raise AuthenticationError(f"Authentication failed: {response_body}")
             elif e.code == 404:
                 raise TaskNotFoundError(f"Task not found: {response_body}")
+            elif e.code == 409:
+                message = response_body
+                try:
+                    errors = json.loads(response_body).get("errors") or []
+                    if errors:
+                        message = "; ".join(str(err) for err in errors)
+                except (ValueError, AttributeError):
+                    pass
+                raise TaskNotCancellableError(message)
             else:
                 raise RunqyError(f"HTTP {e.code}: {response_body}")
         except urllib.error.URLError as e:
@@ -398,6 +441,44 @@ class RunqyClient:
             task_ids=response.get("task_ids", []),
             errors=response.get("errors", []),
             queue_position=_parse_queue_position(response),
+        )
+
+    def cancel(self, task_id: str) -> CancelResult:
+        """Cancel a task that has not started.
+
+        The task is not deleted: it is archived with "cancelled by client" as
+        its error and kept for the queue's ttl_archived, so get_task() still
+        returns it, with state "archived" and timings.cancelled_by set.
+
+        Cancelling a task that was already cancelled succeeds and changes
+        nothing (already_cancelled is True).
+
+        Args:
+            task_id: Task ID returned from enqueue()
+
+        Returns:
+            CancelResult
+
+        Raises:
+            TaskNotFoundError: If task doesn't exist
+            TaskNotCancellableError: If a worker is running the task (workers
+                do not interrupt tasks), or it is already completed or failed
+            AuthenticationError: If API key is invalid
+            RunqyError: For other errors
+
+        Example:
+            try:
+                client.cancel(task.task_id)
+            except TaskNotCancellableError:
+                pass  # too late: it is running or done
+        """
+        response = self._request("POST", f"/queue/{task_id}/cancel")
+        return CancelResult(
+            task_id=response.get("task_id", task_id),
+            queue=response.get("queue", ""),
+            state=response.get("state", "archived"),
+            cancelled_by=response.get("cancelled_by") or None,
+            already_cancelled=bool(response.get("already_cancelled", False)),
         )
 
     def get_task(self, task_id: str) -> TaskInfo:

@@ -194,11 +194,26 @@ if t:
 
 Requires a runqy server and workers that report it; with older ones `queue_position` is `None` or has no estimate.
 
+**client.cancel(task_id)**
+- Cancels a task that has not started. It is not deleted: it is archived with `cancelled by client` as its error and kept for the queue's `ttl_archived`, so `get_task()` still returns it (`state == "archived"`, `timings.cancelled_by == "client"`).
+- Returns: `CancelResult` with `task_id`, `queue`, `state`, `cancelled_by`, `already_cancelled`
+- Raises `TaskNotCancellableError` when a worker is running the task (workers do not interrupt tasks) or it is already completed or failed, `TaskNotFoundError` when it does not exist.
+
+```python
+from runqy_python import TaskNotCancellableError
+
+try:
+    client.cancel(task.task_id)
+except TaskNotCancellableError:
+    pass  # too late: it is running or done
+```
+
 ### Exceptions
 
 - `RunqyError`: Base exception for all client errors
 - `AuthenticationError`: Invalid or missing API key
 - `TaskNotFoundError`: Task ID doesn't exist
+- `TaskNotCancellableError`: `cancel()` on a task that is running or already finished
 
 ## Development
 
