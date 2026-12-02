@@ -8,10 +8,15 @@ from .runner import run, run_once
 from .client import (
     RunqyClient,
     TaskInfo,
+    QueuePosition,
+    TaskTimings,
+    TaskAttempt,
     BatchResult,
+    CancelResult,
     RunqyError,
     AuthenticationError,
     TaskNotFoundError,
+    TaskNotCancellableError,
     enqueue,
     enqueue_batch,
 )
@@ -27,10 +32,15 @@ __all__ = [
     # Client
     "RunqyClient",
     "TaskInfo",
+    "QueuePosition",
+    "TaskTimings",
+    "TaskAttempt",
     "BatchResult",
     "RunqyError",
     "AuthenticationError",
     "TaskNotFoundError",
+    "TaskNotCancellableError",
+    "CancelResult",
     "enqueue",
     "enqueue_batch",
 ]
